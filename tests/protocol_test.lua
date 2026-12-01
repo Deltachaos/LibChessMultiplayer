@@ -567,7 +567,7 @@ Test.test("matchmake joins the lobby with the requested clock", function()
     advance({ carol, bob, alice }, 1)
     alice.chess:Matchmake({
         color = "white",
-        filter = { time = { min = 10, max = 10 } },
+        clock = CLOCK,
         onGame = function(game) aliceGame = game end,
     })
     advance({ carol, bob, alice }, 5)
@@ -575,6 +575,27 @@ Test.test("matchmake joins the lobby with the requested clock", function()
     assertTrue(carolGame == nil, "joined the other clock")
     assertEq(bobGame.color, "white")
     assertEq(aliceGame.color, "black")
+end)
+
+Test.test("matchmake any joins an open lobby of a different clock", function()
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" } })
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess", options = { "clock" } })
+    local bobGame, aliceGame
+    advance({ bob, alice }, 0.5)
+    bob.chess:ListLobby({
+        color = "white",
+        clock = 3,
+        onGame = function(game) bobGame = game end,
+    })
+    advance({ bob, alice }, 1)
+    alice.chess:Matchmake({
+        any = true,
+        clock = "10+5",
+        ranked = true,
+        onGame = function(game) aliceGame = game end,
+    })
+    advance({ bob, alice }, 5)
+    assertTrue(bobGame ~= nil and aliceGame ~= nil, "any did not join the open lobby")
 end)
 
 Test.test("matchmake hosts, then yields when a matching lobby appears", function()
@@ -729,6 +750,38 @@ Test.test("elo after a match moves both ratings", function()
     near(blackNew, 1600 + blackDelta)
     assertEq(chess:EloAfter(1500, 1500, "resign"), nil)
     assertEq(chess:EloAfter(1500, 1500, "1-0", -1), nil)
+end)
+
+Test.test("per-message elo rides challenge and accept, not chess:Elo", function()
+    local alice = newClient({
+        id = "alice", unit = "Alice", name = "DeltaChess", options = { "clock" },
+    })
+    local bob = newClient({
+        id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" },
+    })
+    alice.chess:Elo(1500)
+    bob.chess:Elo(1500)
+    local offerElo, gameA, gameB
+    bob.chess:OnChallenge(function(offer)
+        offerElo = offer.elo
+        offer:Accept({ elo = 1400 })
+    end)
+    alice.chess:OnGame(function(game) gameA = game end)
+    bob.chess:OnGame(function(game) gameB = game end)
+    alice.chess:Challenge("Bob", { color = "white", clock = "3+2", elo = 1600 })
+    advance({ alice, bob }, 1)
+    assertEq(offerElo, 1600)
+    assertTrue(gameA ~= nil, "host game")
+    assertTrue(gameB ~= nil, "guest game")
+    assertEq(gameA.elo, 1600)
+    assertEq(gameA.opponentElo, 1400)
+    assertEq(gameB.elo, 1400)
+    assertEq(gameB.opponentElo, 1600)
+    assertEq(alice.chess:Elo(), 1500)
+    assertEq(bob.chess:Elo(), 1500)
+    local lobby = alice.chess:ListLobby({ clock = "3+2", elo = 1610 })
+    assertEq(lobby:Info().elo, 1610)
+    assertEq(alice.chess:Elo(), 1500)
 end)
 
 Test.test("ToString is the line a list can show", function()

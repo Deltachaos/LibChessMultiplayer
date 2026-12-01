@@ -56,7 +56,7 @@ local TEXT = {
     clock = "Clock must be minutes, or minutes+seconds such as 10 or \"10+1\".",
 }
 
-local CHALLENGE_RESERVED = { color = true, ranked = true }
+local CHALLENGE_RESERVED = { color = true, ranked = true, elo = true }
 local LOBBY_RESERVED = {
     color = true,
     title = true,
@@ -68,6 +68,9 @@ local LOBBY_RESERVED = {
     matchmake = true,
     filter = true,
     ranked = true,
+    any = true,
+    untimed = true,
+    elo = true,
 }
 
 local Chess = {}
@@ -527,13 +530,25 @@ function Chess:LabelMap()
     return map
 end
 
+function ns.resolveElo(value, fallback)
+    if type(value) == "number" and value >= 0 then return value end
+    if type(fallback) == "number" and fallback >= 0 then return fallback end
+    return nil
+end
+
 function Chess:IdentityPayload(extra)
     local payload = extra or {}
+    local explicit = payload.elo
     payload.name = self.name
     payload.version = self.version
     payload.options = self:SupportedList()
     payload.labels = self:LabelMap()
-    if type(self.elo) == "number" then payload.elo = self.elo end
+    local elo = ns.resolveElo(explicit, self.elo)
+    if elo ~= nil then
+        payload.elo = elo
+    else
+        payload.elo = nil
+    end
     return payload
 end
 

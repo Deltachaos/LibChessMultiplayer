@@ -106,7 +106,8 @@ function Chess:ListLobby(spec)
         settings = using,
     }
     if spec.matchmake then info.matchmake = true end
-    if type(self.elo) == "number" then info.elo = self.elo end
+    local elo = ns.resolveElo(spec.elo, self.elo)
+    if elo ~= nil then info.elo = elo end
     for i = 1, #info.options do
         info.labels[info.options[i]] = self:Label(info.options[i])
     end
@@ -164,6 +165,7 @@ function Chess:ConsiderGuest(player)
     for name, value in pairs(info.settings or {}) do spec[name] = value end
     spec.color = info.color or "white"
     spec.ranked = info.ranked == true
+    if type(info.elo) == "number" then spec.elo = info.elo end
     local queued = self:Challenge(peer, spec, {
         auto = true,
         onGame = hosted.onGame,
@@ -224,7 +226,12 @@ function Chess:Join(lobby, callbacks)
     if #missing > 0 then
         return refuse("unsupported", ns.unsupportedMessage("lobby", labels), { features = missing })
     end
-    self.joining = { id = lobby:Id(), callbacks = wrapped, info = info }
+    self.joining = {
+        id = lobby:Id(),
+        callbacks = wrapped,
+        info = info,
+        elo = ns.resolveElo(callbacks.elo, self.elo),
+    }
     local joinOpts = nil
     if type(callbacks.password) == "string" and callbacks.password ~= "" then
         joinOpts = { password = callbacks.password }
@@ -341,15 +348,19 @@ function Chess:Matchmake(spec)
     self.matchmake = promise
     local wanted = ns.collect(spec, ns.LOBBY_RESERVED)
     wanted.clock = nil
+    wanted.any = nil
+    wanted.untimed = nil
+    local joinAny = spec.any == true
+    local untimed = spec.untimed == true
     local hostedClock = nil
-    if spec.clock ~= nil then
+    if not untimed and spec.clock ~= nil then
         hostedClock = ns.clock(spec.clock)
         if not hostedClock then
             promise:err("clock", TEXT.clock)
             if spec.onFail then spec.onFail("clock", TEXT.clock) end
             return promise
         end
-    elseif spec.filter and (spec.filter.time or spec.filter.inc) then
+    elseif not untimed and not joinAny and spec.filter and (spec.filter.time or spec.filter.inc) then
         local time = spec.filter.time or {}
         local inc = spec.filter.inc or {}
         local minutes = time.min or time.max or 10
@@ -360,6 +371,14 @@ function Chess:Matchmake(spec)
             opponentTime = minutes,
             opponentInc = seconds,
         })
+    end
+    -- Custom timed seeks join only that exact clock unless a filter was already given.
+    local filter = spec.filter
+    if not joinAny and not untimed and hostedClock and not filter then
+        filter = {
+            time = { min = hostedClock.hostTime, max = hostedClock.hostTime },
+            inc = { min = hostedClock.hostInc or 0, max = hostedClock.hostInc or 0 },
+        }
     end
     if hostedClock then wanted.clock = true end
     local missing, labels = self:Missing(self.options, ns.names(wanted), self:LabelMap())
@@ -393,15 +412,21 @@ function Chess:Matchmake(spec)
         if type(cap) == "number" and cap > 0 and lobby:Count() >= cap then return nil end
         local info = lobby:Info() or {}
         if info.protocol ~= ns.PROTOCOL then return nil end
-        if (info.ranked == true) ~= (spec.ranked == true) then return nil end
+        if not joinAny and (info.ranked == true) ~= (spec.ranked == true) then return nil end
         local absent = chess:Missing(chess.options, info.options or {}, info.labels)
         if #absent > 0 then return nil end
         local settings = info.settings or {}
-        for key, value in pairs(wanted) do
-            if key ~= "clock" and not sameValue(settings[key], value, 0) then return nil end
+        if not joinAny then
+            for key, value in pairs(wanted) do
+                if key ~= "clock" and not sameValue(settings[key], value, 0) then return nil end
+            end
+            if untimed then
+                if settings.clock ~= nil then return nil end
+            elseif not ns.clockFits(settings.clock, filter) then
+                return nil
+            end
         end
-        if not ns.clockFits(settings.clock, spec.filter) then return nil end
-        local eloFilter = spec.filter and spec.filter.elo
+        local eloFilter = filter and filter.elo
         if eloFilter then
             local elo = info.elo
             if type(elo) ~= "number" then return nil end
@@ -413,7 +438,7 @@ function Chess:Matchmake(spec)
             if key ~= "clock" and wanted[key] == nil then extra = extra + 1 end
         end
         local closeness = 0
-        local time = spec.filter and spec.filter.time
+        local time = filter and filter.time
         if time and type(settings.clock) == "table" then
             local mid = time.min
             if type(time.min) == "number" and type(time.max) == "number" then
@@ -507,6 +532,7 @@ function Chess:Matchmake(spec)
         skipped[lobby:Id()] = true
         chess:Join(lobby, {
             password = spec.password,
+            elo = spec.elo,
             onGame = finish,
             onFail = function()
                 if stopped or chess.game then return end

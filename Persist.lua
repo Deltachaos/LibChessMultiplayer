@@ -52,6 +52,8 @@ local function serializeGame(game)
         ply = game.ply,
         paused = game.paused and true or nil,
     }
+    if type(game.elo) == "number" then rec.elo = game.elo end
+    if type(game.opponentElo) == "number" then rec.opponentElo = game.opponentElo end
     local drawPly = pendingOffer(game, "draw")
     local pausePly = pendingOffer(game, "pause")
     local resumePly = pendingOffer(game, "resume")
@@ -126,6 +128,7 @@ function Chess:Serialize()
                 ranked = self.outgoing.ranked and true or nil,
                 using = ns.plain(self.outgoing.using, 0),
             }
+            if type(self.outgoing.elo) == "number" then outgoing.elo = self.outgoing.elo end
         end
     end
 
@@ -144,6 +147,7 @@ function Chess:Serialize()
                 using = ns.plain(offer.using, 0),
                 options = ns.plain(offer.peerOptions, 0),
             }
+            if type(offer.elo) == "number" then incoming.elo = offer.elo end
         end
     end
 
@@ -160,6 +164,8 @@ function Chess:Serialize()
                 using = ns.plain(pending.using, 0),
                 ranked = pending.ranked and true or nil,
             }
+            if type(pending.elo) == "number" then pendingStart.elo = pending.elo end
+            if type(pending.opponentElo) == "number" then pendingStart.opponentElo = pending.opponentElo end
         end
     end
 
@@ -169,6 +175,7 @@ function Chess:Serialize()
             id = self.joining.id,
             info = ns.plain(self.joining.info, 0),
         }
+        if type(self.joining.elo) == "number" then joining.elo = self.joining.elo end
     end
 
     return {
@@ -236,7 +243,12 @@ function Chess:Deserialize(data)
 
     local joining = data.joining
     if type(joining) == "table" and type(joining.id) == "string" then
-        self.joining = { id = joining.id, info = joining.info, callbacks = {} }
+        self.joining = {
+            id = joining.id,
+            info = joining.info,
+            callbacks = {},
+            elo = ns.resolveElo(joining.elo),
+        }
     end
 
     local rec = data.game
@@ -254,6 +266,8 @@ function Chess:Deserialize(data)
             )
             game.ply = tonumber(rec.ply) or 0
             game.paused = rec.paused and true or false
+            game.elo = ns.resolveElo(rec.elo)
+            game.opponentElo = ns.resolveElo(rec.opponentElo)
             game.restored = true
             restorePendingOffer(game, "draw", rec.drawPly)
             restorePendingOffer(game, "pause", rec.pausePly)
@@ -283,6 +297,8 @@ function Chess:Deserialize(data)
                 options = ns.toSet(pendingStart.options),
                 using = pendingStart.using,
                 ranked = pendingStart.ranked == true,
+                elo = ns.resolveElo(pendingStart.elo),
+                opponentElo = ns.resolveElo(pendingStart.opponentElo),
             }
         end
     end
@@ -297,6 +313,7 @@ function Chess:Deserialize(data)
                 color = outgoing.color or "white",
                 ranked = outgoing.ranked == true,
                 using = type(outgoing.using) == "table" and outgoing.using or {},
+                elo = ns.resolveElo(outgoing.elo),
                 callbacks = {},
                 done = false,
             }
@@ -321,6 +338,7 @@ function Chess:Deserialize(data)
                 ranked = incoming.ranked,
                 using = incoming.using,
                 options = incoming.options,
+                elo = incoming.elo,
             })
             self.incoming = offer
             if self.onChallenge then

@@ -119,6 +119,7 @@ local pending = chess:Challenge("Thrall", {
     color = "white", -- "white", "black", or "random"; anything else is white
     clock = "10+0", -- or 10, "10+1", 1.5, or { hostTime = "10+1", opponentTime = 5 }
     ranked = true, -- rated game; omit or false for unranked
+    elo = 1520, -- rating for this challenge; omit to use chess:Elo()
     handicap = { side = "white", ms = 30000 },
 }, {
     onGame = function(game) end,
@@ -130,7 +131,7 @@ pending:resolve(function(game) end, function(code, message, detail) end)
 pending:Cancel()
 ```
 
-`color` is the challenger's color. `"random"` is resolved by the challenger before the message is sent. `ranked = true` marks a rated game. Omit it, or pass `false`, for an unrated game. `clock` and `handicap` are required options: the sender must have registered them, and so must the recipient. `detail.features` lists the missing option ids. `ranked` is not an option.
+`color` is the challenger's color. `"random"` is resolved by the challenger before the message is sent. `ranked = true` marks a rated game. Omit it, or pass `false`, for an unrated game. `elo` is the rating advertised on this challenge only. It does not change `chess:Elo()`. Omit it to send the stored rating. `clock` and `handicap` are required options: the sender must have registered them, and so must the recipient. `detail.features` lists the missing option ids. `ranked` and `elo` are not options.
 
 The clock is stored as minutes and increment seconds for each side:
 
@@ -155,18 +156,20 @@ offer.yourColor       -- the opposite color
 offer.player          -- challenger
 offer.clock           -- present when the challenge used a clock
 offer.ranked          -- true when the challenge was ranked
+offer.elo             -- challenger's rating from this challenge, when sent
 offer.using           -- the option fields, such as clock and handicap
 offer.peerOptions     -- challenger's advertised option names
 offer:ToString()      -- "Thrall · 1520 · DeltaChess · plays White · 10+0 · Ranked"
 
 offer:Accept({
+    elo = 1480, -- rating for this accept; omit to use chess:Elo()
     onGame = function(game) end,
     onFail = function(code, message) end,
 })
 offer:Decline()
 ```
 
-`Accept` returns a promise that resolves with the game when play starts. `Decline` returns a promise that resolves when the decline is acknowledged. Accepting an offer that was already answered rejects with `declined` and `"The challenge is no longer available."` Declining one rejects with `declined` and `"Opponent declined the challenge."`
+`Accept` returns a promise that resolves with the game when play starts. Pass `elo` to advertise a rating for this game only; it does not change `chess:Elo()`. Omit it to send the stored rating. `Decline` returns a promise that resolves when the decline is acknowledged. Accepting an offer that was already answered rejects with `declined` and `"The challenge is no longer available."` Declining one rejects with `declined` and `"Opponent declined the challenge."`
 
 `chess:OnGame(function(game) end)` runs for both sides when the game starts, before the `onGame` callback passed to `Challenge`, `Accept`, or `Join`.
 
@@ -184,6 +187,8 @@ game.paused            -- true after a pause offer is accepted
 game.clock             -- normalized clock, or nil
 game.isHost            -- true for the challenger or lobby host
 game.ranked            -- true when the challenge, lobby, or match was ranked
+game.elo               -- rating this side advertised for this game, or nil
+game.opponentElo       -- peer rating from their challenge or accept, or nil
 game.settings          -- option fields from the challenge
 game:Allows("clock")   -- true only when both sides advertised it
 game:ToString()        -- "You play Black · Thrall · 1520 · DeltaChess · 10+0 · Ranked"
@@ -299,16 +304,17 @@ local lobby = chess:ListLobby({
     spectators = 0,
     color = "white",       -- host color; "white", "black", or "random"
     ranked = true,         -- rated lobby; omit or false for unranked
+    elo = 1520,            -- rating for this lobby; omit to use chess:Elo()
     clock = "10+0",        -- omitted title becomes "10+0"
     onGame = function(game) end,
     onFail = function(code, message, detail) end,
 })
 
 chess:Lobbies()            -- LibMultiplayer lobby list
-lobby:Info()               -- info.elo is 1520 when Elo was set
+lobby:Info()               -- info.elo is 1520 when elo was set on the lobby or via Elo()
 ```
 
-`color`, `title`, `capacity`, `password`, `spectators`, `ranked`, `onGame`, `onFail`, `matchmake`, and `filter` are lobby fields. Any other field, such as `clock`, is a required option. `ListLobby` returns `nil` when this addon did not register one of those options, or when the clock cannot be read. Calling it again while hosting returns the same lobby.
+`color`, `title`, `capacity`, `password`, `spectators`, `ranked`, `elo`, `onGame`, `onFail`, `matchmake`, and `filter` are lobby fields. Any other field, such as `clock`, is a required option. `ListLobby` returns `nil` when this addon did not register one of those options, or when the clock cannot be read. Calling it again while hosting returns the same lobby. `elo` on the lobby is for that listing only and does not change `chess:Elo()`.
 
 `Info()` includes `name`, `version`, `protocol`, `options`, `labels`, `color`, `ranked`, `settings`, `elo`, and `matchmake`. `info.ranked` is true only for a ranked lobby. `lobby:ToString()` is the list line, such as `10+0 · Thrall · 1520 · 1/2 · Ranked`. A locked lobby includes `Locked`. An unranked lobby leaves `Ranked` off the line. The other lobby methods (`Id`, `Host`, `Members`, `Count`, `Capacity`, `Title`, `IsMine`) come from LibMultiplayer. `chess:Lobbies()` and `ListLobby` add `ToString` to each lobby they return.
 
@@ -330,6 +336,7 @@ When the guest is seated, the host checks the guest's id again. On a mismatch th
 local pending = chess:Matchmake({
     color = "white",
     ranked = true, -- join and list only ranked lobbies; omit for unranked
+    elo = 1520, -- rating for listed lobby and accept; omit to use chess:Elo()
     filter = {
         time = { min = 5, max = 15 }, -- minutes, both sides
         inc = { min = 0, max = 2 },   -- seconds, optional
@@ -345,7 +352,7 @@ pending:Cancel()
 
 `Matchmake` joins an open lobby that fits `filter`, has the same `ranked` flag, and whose required options you support. `ranked = true` joins only ranked lobbies and, when nothing matches, lists a ranked lobby. Omit `ranked` to stay unranked. `time` and `inc` apply to both `hostTime` and `opponentTime`. A lobby with no clock does not fit a time filter. A lobby with no Elo does not fit an Elo filter. Among several matches, a clock nearer the middle of the time range wins, then fewer extra settings, then more players, then the lowest lobby id. A locked lobby is skipped unless you pass its password. A full lobby is skipped.
 
-If nothing matches, `Matchmake` lists your lobby and keeps watching. The listed clock is the `clock` you passed, or the low end of the filter when you only passed a range. LibMultiplayer's `OnLobby` reports a lobby the first time it is seen. When a matching lobby appears while you are still the only player, you wait a random time between one and three seconds, then delist and join it if it still has an open seat. Two matchmaking lobbies do not both leave: the higher lobby id joins the lower one. A lobby that was listed directly, not by matchmaking, is joined by whoever is waiting. `pending` resolves with the game either way. `Cancel` delists a matchmade lobby and leaves a join that has not started.
+If nothing matches, `Matchmake` lists your lobby and keeps watching. The listed clock is the `clock` you passed, or the low end of the filter when you only passed a range. Passing `clock` without `filter` joins only that exact clock. `untimed = true` joins and lists only lobbies with no clock. `any = true` joins any open lobby (any clock or ranked flag) and, when nothing is open, still lists the `clock` and `ranked` you passed. LibMultiplayer's `OnLobby` reports a lobby the first time it is seen. When a matching lobby appears while you are still the only player, you wait a random time between one and three seconds, then delist and join it if it still has an open seat. Two matchmaking lobbies do not both leave: the higher lobby id joins the lower one. A lobby that was listed directly, not by matchmaking, is joined by whoever is waiting. `pending` resolves with the game either way. `Cancel` delists a matchmade lobby and leaves a join that has not started.
 
 ## Errors
 

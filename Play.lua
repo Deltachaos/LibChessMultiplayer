@@ -381,12 +381,14 @@ function Chess:Challenge(target, spec, callbacks)
     local id = ns.newId(self)
     local color = ns.resolveColor(spec.color)
     local ranked = spec.ranked == true
+    local elo = ns.resolveElo(spec.elo, self.elo)
     local outgoing = {
         id = id,
         player = player,
         color = color,
         ranked = ranked,
         using = using,
+        elo = elo,
         callbacks = wrapped,
         done = false,
     }
@@ -397,6 +399,7 @@ function Chess:Challenge(target, spec, callbacks)
         color = color,
         ranked = ranked,
         using = using,
+        elo = elo,
     })
     if callbacks.auto then payload.auto = true end
     local sent = self:Send(player, payload, function(code, message)
@@ -431,7 +434,8 @@ function Chess:Accept(offer, extra)
     local promise = ns.promise()
     offer.done = true
     if self.incoming and self.incoming.id == offer.id then self.incoming = nil end
-    local payload = self:IdentityPayload({ t = "accept", id = offer.id })
+    local elo = ns.resolveElo(extra.elo, self.elo)
+    local payload = self:IdentityPayload({ t = "accept", id = offer.id, elo = elo })
     local sent = self:Send(offer.player, payload, function(code, message)
         promise:err(code, message)
         ns.report(extra, code, message)
@@ -446,6 +450,8 @@ function Chess:Accept(offer, extra)
         options = ns.intersect(self.options, peerOptions),
         using = offer.using,
         ranked = offer.ranked == true,
+        elo = elo,
+        opponentElo = ns.resolveElo(offer.elo),
         onGame = function(game)
             promise:ok(game)
             if userOnGame then userOnGame(game) end
@@ -466,6 +472,7 @@ function Chess:Offer(player, payload)
         ranked = payload.ranked == true,
         using = using,
         peerOptions = payload.options,
+        elo = ns.resolveElo(payload.elo),
         done = false,
         chess = self,
     }
@@ -510,7 +517,10 @@ local function onChallenge(chess, player, payload)
     chess.incoming = offer
     if payload.auto and chess.joining then
         local onGame = chess.joining.callbacks and chess.joining.callbacks.onGame or nil
-        offer:Accept({ onGame = onGame })
+        offer:Accept({
+            onGame = onGame,
+            elo = chess.joining.elo,
+        })
         return
     end
     if not chess.onChallenge then
@@ -529,6 +539,8 @@ local function onAccept(chess, player, payload)
     chess.outgoing = nil
     local options = ns.intersect(chess.options, ns.toSet(payload.options))
     local game = chess:MakeGame(player, outgoing.id, outgoing.color, options, outgoing.using, true, outgoing.ranked)
+    game.elo = outgoing.elo
+    game.opponentElo = ns.resolveElo(payload.elo)
     chess:Send(player, { t = "ucinewgame", id = outgoing.id })
     chess:Begin(game, outgoing.callbacks.onGame)
 end
@@ -555,6 +567,8 @@ local function onUciNewGame(chess, player, payload)
     if not pending or pending.id ~= payload.id then return end
     if chess.game and chess.game.id == payload.id then return end
     local game = chess:MakeGame(player, pending.id, pending.color, pending.options, pending.using, false, pending.ranked)
+    game.elo = pending.elo
+    game.opponentElo = pending.opponentElo
     local onGame = pending.onGame
     chess.pendingStart = nil
     chess:Begin(game, onGame)
