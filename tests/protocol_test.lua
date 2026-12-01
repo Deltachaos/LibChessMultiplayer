@@ -584,11 +584,59 @@ Test.test("matchmake hosts, then yields when a matching lobby appears", function
     advance({ alice, bob }, 0.5)
     alice.chess:Matchmake({ clock = CLOCK, onGame = function(game) aliceGame = game end })
     bob.chess:Matchmake({ clock = CLOCK, onGame = function(game) bobGame = game end })
-    advance({ alice, bob }, 6)
+    advance({ alice, bob }, 10)
     assertTrue(aliceGame ~= nil and bobGame ~= nil, "the two hosts never met")
     assertTrue(aliceGame.color ~= bobGame.color, "both kept the same color")
     local hosted = (alice.chess.hosted and 1 or 0) + (bob.chess.hosted and 1 or 0)
     assertEq(hosted, 1)
+end)
+
+Test.test("matchmake waits, then joins a lobby that appears after its own", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess", options = { "clock" } })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" } })
+    local aliceGame, bobGame
+    advance({ alice, bob }, 0.5)
+    alice.chess:Matchmake({ clock = CLOCK, onGame = function(game) aliceGame = game end })
+    advance({ alice, bob }, 1)
+    assertTrue(alice.chess.hosted ~= nil, "alice did not open a lobby")
+    bob.chess:ListLobby({
+        clock = CLOCK,
+        onGame = function(game) bobGame = game end,
+    })
+    advance({ alice, bob }, 0.75)
+    assertTrue(aliceGame == nil and bobGame == nil, "joined before the wait elapsed")
+    assertTrue(alice.chess.hosted ~= nil, "delisted before the wait elapsed")
+    advance({ alice, bob }, 8)
+    assertTrue(aliceGame ~= nil and bobGame ~= nil, "did not join the new lobby")
+end)
+
+Test.test("matchmake stays when the new lobby fills during the wait", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess", options = { "clock" } })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" } })
+    local carol = newClient({ id = "carol", unit = "Carol", name = "TavernChess", options = { "clock" } })
+    local aliceGame, bobGame
+    advance({ alice, bob, carol }, 0.5)
+    alice.chess:Matchmake({ clock = CLOCK, onGame = function(game) aliceGame = game end })
+    advance({ alice, bob, carol }, 1)
+    assertTrue(alice.chess.hosted ~= nil, "alice did not open a lobby")
+    bob.chess:ListLobby({
+        capacity = 2,
+        clock = CLOCK,
+        onGame = function(game) bobGame = game end,
+    })
+    advance({ alice, bob, carol }, 0.5)
+    local target
+    local list = carol.chess:Lobbies()
+    for i = 1, #list do
+        local host = list[i]:Host()
+        if host and host:DisplayName() == "Bob" then target = list[i] end
+    end
+    assertTrue(target ~= nil, "bob's lobby was not visible")
+    carol.chess:Join(target)
+    advance({ alice, bob, carol }, 6)
+    assertTrue(bobGame ~= nil, "the open lobby was not filled")
+    assertTrue(aliceGame == nil, "joined a lobby that filled during the wait")
+    assertTrue(alice.chess.hosted ~= nil, "left its own lobby after the other one filled")
 end)
 
 Test.test("matchmake keeps its own lobby when the clocks differ", function()

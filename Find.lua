@@ -521,18 +521,36 @@ function Chess:Matchmake(spec)
         })
     end
 
-    local function consider()
-        if stopped or chess.game then return end
+    -- After we have listed our own lobby, a new one may appear. Wait a random
+    -- moment so another player can take the seat, then join it if it is still open.
+    local switching = false
+    local function stillAlone()
+        if stopped or chess.game then return false end
         local hosted = chess.hosted
-        if not hosted or not hosted.matchmake or not hosted.lobby or hosted.started then return end
-        if hosted.lobby:Count() > 1 then return end
+        if not hosted or not hosted.matchmake or not hosted.lobby or hosted.started then return false end
+        if (hosted.lobby:Count() or 0) > 1 then return false end
+        return true
+    end
+    local function worthJoining(lobby)
+        if not stillAlone() or not lobby or not score(lobby) then return false end
+        local info = lobby:Info() or {}
+        if info.matchmake and lobby:Id() > chess.hosted.lobby:Id() then return false end
+        return true
+    end
+    local function consider()
+        if switching or not stillAlone() then return end
         local winner = best()
-        if not winner then return end
-        local info = winner:Info() or {}
-        if info.matchmake and winner:Id() > hosted.lobby:Id() then return end
-        chess.hosted = nil
-        chess.session:DelistLobby()
-        tryJoin(winner)
+        if not worthJoining(winner) then return end
+        switching = true
+        chess.session:After(1 + math.random() * 2, function()
+            switching = false
+            if not stillAlone() then return end
+            winner = best()
+            if not worthJoining(winner) then return end
+            chess.hosted = nil
+            chess.session:DelistLobby()
+            tryJoin(winner)
+        end)
     end
 
     function promise:Cancel()
