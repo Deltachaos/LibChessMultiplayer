@@ -72,6 +72,25 @@ local function serializeGame(game)
     return rec
 end
 
+local function collectGames(chess)
+    local list = {}
+    local seen = {}
+    local function add(game)
+        local rec = serializeGame(game)
+        if not rec or seen[rec.id] then return end
+        seen[rec.id] = true
+        list[#list + 1] = rec
+    end
+    if type(chess.games) == "table" then
+        for _, game in pairs(chess.games) do add(game) end
+    end
+    add(chess.game)
+    table.sort(list, function(a, b)
+        return (a.id or "") < (b.id or "")
+    end)
+    return list
+end
+
 local function serializeIdentity(chess, key, known)
     local name
     for _, player in pairs(chess.session.byKey or {}) do
@@ -187,6 +206,7 @@ function Chess:Serialize()
         seq = self._seq,
         identities = identities,
         game = serializeGame(self.game),
+        games = collectGames(self),
         hosted = hosted,
         outgoing = outgoing,
         incoming = incoming,
@@ -210,6 +230,7 @@ function Chess:Deserialize(data)
     self.joining = nil
     self.hosted = nil
     self.matchmake = nil
+    self.games = {}
     self.game = nil
     if type(data.elo) == "number" and data.elo >= 0 then self.elo = data.elo end
     self.busy = data.busy and true or false
@@ -251,43 +272,53 @@ function Chess:Deserialize(data)
         }
     end
 
-    local rec = data.game
-    if type(rec) == "table" and type(rec.id) == "string" then
-        local player = intern(self, rec.player)
-        if player then
-            local game = self:MakeGame(
-                player,
-                rec.id,
-                rec.color,
-                ns.toSet(rec.options),
-                rec.using,
-                rec.isHost,
-                rec.ranked
-            )
-            game.ply = tonumber(rec.ply) or 0
-            game.paused = rec.paused and true or false
-            game.elo = ns.resolveElo(rec.elo)
-            game.opponentElo = ns.resolveElo(rec.opponentElo)
-            game.restored = true
-            restorePendingOffer(game, "draw", rec.drawPly)
-            restorePendingOffer(game, "pause", rec.pausePly)
-            restorePendingOffer(game, "resume", rec.resumePly)
-            local pending = rec.pendingMove
-            if type(pending) == "table" and ns.validUci(pending.uci) then
-                game.pendingMove = {
-                    uci = pending.uci,
-                    ply = tonumber(pending.ply) or game.ply,
-                    times = pending.times,
-                }
-                game.movePly = game.pendingMove.ply
-                game.moveAnswer = ns.promise()
-            end
-            self.game = game
+    local function restoreGame(rec)
+        if type(rec) ~= "table" or type(rec.id) ~= "string" then return end
+        if self.games[rec.id] then
+            self.game = self.games[rec.id]
+            return
         end
+        local player = intern(self, rec.player)
+        if not player then return end
+        local game = self:MakeGame(
+            player,
+            rec.id,
+            rec.color,
+            ns.toSet(rec.options),
+            rec.using,
+            rec.isHost,
+            rec.ranked
+        )
+        game.ply = tonumber(rec.ply) or 0
+        game.paused = rec.paused and true or false
+        game.elo = ns.resolveElo(rec.elo)
+        game.opponentElo = ns.resolveElo(rec.opponentElo)
+        game.restored = true
+        restorePendingOffer(game, "draw", rec.drawPly)
+        restorePendingOffer(game, "pause", rec.pausePly)
+        restorePendingOffer(game, "resume", rec.resumePly)
+        local pending = rec.pendingMove
+        if type(pending) == "table" and ns.validUci(pending.uci) then
+            game.pendingMove = {
+                uci = pending.uci,
+                ply = tonumber(pending.ply) or game.ply,
+                times = pending.times,
+            }
+            game.movePly = game.pendingMove.ply
+            game.moveAnswer = ns.promise()
+            if game.WatchMove then game:WatchMove(game.moveAnswer) end
+        end
+        self.games[game.id] = game
+        self.game = game
     end
 
+    if type(data.games) == "table" then
+        for i = 1, #data.games do restoreGame(data.games[i]) end
+    end
+    restoreGame(data.game)
+
     local pendingStart = data.pendingStart
-    if type(pendingStart) == "table" and type(pendingStart.id) == "string" and not self.game then
+    if type(pendingStart) == "table" and type(pendingStart.id) == "string" and not self.games[pendingStart.id] then
         local player = intern(self, pendingStart.player)
         if player then
             self.pendingStart = {
@@ -304,7 +335,7 @@ function Chess:Deserialize(data)
     end
 
     local outgoing = data.outgoing
-    if type(outgoing) == "table" and type(outgoing.id) == "string" and not self.game then
+    if type(outgoing) == "table" and type(outgoing.id) == "string" and not self.games[outgoing.id] then
         local player = intern(self, outgoing.player)
         if player then
             local restored = {
@@ -327,7 +358,7 @@ function Chess:Deserialize(data)
     end
 
     local incoming = data.incoming
-    if type(incoming) == "table" and type(incoming.id) == "string" and not self.game then
+    if type(incoming) == "table" and type(incoming.id) == "string" and not self.games[incoming.id] then
         local player = intern(self, incoming.player)
         if player then
             local offer = self:Offer(player, {
@@ -350,6 +381,7 @@ function Chess:Deserialize(data)
     end
 
     if self.hosted then self:ReviewGuests() end
+    if self.SyncTimeout then self:SyncTimeout() end
     return true
 end
 

@@ -24,7 +24,20 @@ function Game:Finish(result, reason)
     self.over = true
     self.result = result
     self.reason = reason
-    if self.chess.game == self then self.chess.game = nil end
+    local games = self.chess.games
+    if games then games[self.id] = nil end
+    if self.chess.game == self then
+        self.chess.game = nil
+        if games then
+            for _, other in pairs(games) do
+                if other ~= self and not other.over then
+                    self.chess.game = other
+                    break
+                end
+            end
+        end
+    end
+    if self.chess.SyncTimeout then self.chess:SyncTimeout() end
     local pending = self.drawAnswer
     self.drawAnswer = nil
     if pending and not pending.state then
@@ -89,6 +102,35 @@ local function hook(promise, callback)
     return promise
 end
 
+local function clockNow()
+    if GetTime then return GetTime() end
+    return 0
+end
+
+local function abandonMove(game, answer, code, message, detail)
+    if not answer or game.moveAnswer ~= answer or answer.state then return end
+    game.moveAnswer = nil
+    game.pendingMove = nil
+    if game.ply == game.movePly then game.ply = game.ply - 1 end
+    answer:err(code, message, detail)
+end
+
+function Game:WatchMove(answer)
+    local game = self
+    local started = clockNow()
+    local function check()
+        if game.moveAnswer ~= answer or not answer or answer.state then return end
+        local limit = game.chess:Timeout()
+        if type(limit) ~= "number" or limit < 0 then limit = 30 end
+        if clockNow() - started >= limit then
+            abandonMove(game, answer, "timeout", TEXT.timeout)
+            return
+        end
+        game.chess.session:After(0.25, check)
+    end
+    game.chess.session:After(0.25, check)
+end
+
 function Game:Move(uci, times, onAck)
     if type(times) == "function" then
         onAck, times = times, nil
@@ -125,12 +167,9 @@ function Game:Move(uci, times, onAck)
     end
     local sent = self.chess:Send(self.player, payload)
     sent:resolve(nil, function(code, message, detail)
-        if self.moveAnswer ~= answer or answer.state then return end
-        self.moveAnswer = nil
-        self.pendingMove = nil
-        if self.ply == self.movePly then self.ply = self.ply - 1 end
-        answer:err(code, message, detail)
+        abandonMove(self, answer, code, message, detail)
     end)
+    self:WatchMove(answer)
     return hook(answer, onAck)
 end
 
@@ -335,9 +374,6 @@ function Chess:Challenge(target, spec, callbacks)
         ns.report(wrapped, code, message, detail)
         return promise
     end
-    if self.game then
-        return refuse("busy", "You are already in a game.")
-    end
     local player = target
     if type(target) == "string" then player = self.session:Player(target) end
     if type(player) ~= "table" then
@@ -503,7 +539,7 @@ end
 local function onChallenge(chess, player, payload)
     chess:Remember(player, payload)
     local id = payload.id
-    if chess.busy or chess.game or (chess.incoming and not chess.incoming.done) then
+    if chess.busy or (chess.incoming and not chess.incoming.done) then
         chess:Reject(player, id, "busy", TEXT.busy)
         return
     end
@@ -517,6 +553,7 @@ local function onChallenge(chess, player, payload)
     chess.incoming = offer
     if payload.auto and chess.joining then
         local onGame = chess.joining.callbacks and chess.joining.callbacks.onGame or nil
+        chess.joining.gameId = id
         offer:Accept({
             onGame = onGame,
             elo = chess.joining.elo,
@@ -565,7 +602,10 @@ end
 local function onUciNewGame(chess, player, payload)
     local pending = chess.pendingStart
     if not pending or pending.id ~= payload.id then return end
-    if chess.game and chess.game.id == payload.id then return end
+    local existing = chess.games and chess.games[payload.id]
+    if (existing and not existing.over) or (chess.game and not chess.game.over and chess.game.id == payload.id) then
+        return
+    end
     local game = chess:MakeGame(player, pending.id, pending.color, pending.options, pending.using, false, pending.ranked)
     game.elo = pending.elo
     game.opponentElo = pending.opponentElo
@@ -575,8 +615,9 @@ local function onUciNewGame(chess, player, payload)
 end
 
 local function live(chess, payload)
-    local game = chess.game
-    if not game or game.over or game.id ~= payload.id then return nil end
+    local game = chess.games and chess.games[payload.id]
+    if not game and chess.game and chess.game.id == payload.id then game = chess.game end
+    if not game or game.over then return nil end
     return game
 end
 

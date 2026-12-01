@@ -209,9 +209,6 @@ function Chess:Join(lobby, callbacks)
         ns.report(wrapped, code, message, detail)
         return promise
     end
-    if self.game then
-        return refuse("busy", "You are already in a game.")
-    end
     if self.busy then
         return refuse("busy", "You are not accepting challenges.")
     end
@@ -388,11 +385,6 @@ function Chess:Matchmake(spec)
         if spec.onFail then spec.onFail("unsupported", message, { features = missing }) end
         return promise
     end
-    if self.game then
-        promise:err("busy", "You are already in a game.")
-        if spec.onFail then spec.onFail("busy", "You are already in a game.") end
-        return promise
-    end
     if self.busy then
         promise:err("busy", "You are not accepting challenges.")
         if spec.onFail then spec.onFail("busy", "You are not accepting challenges.") end
@@ -400,6 +392,12 @@ function Chess:Matchmake(spec)
     end
 
     local chess = self
+    -- A lobby whose game already started is not this search. Drop it so a later
+    -- match can list or join another one.
+    if chess.hosted and chess.hosted.started and chess.hosted.lobby then
+        chess.session:DelistLobby()
+        chess.hosted = nil
+    end
     local stopped = false
     local skipped = {}
 
@@ -482,7 +480,7 @@ function Chess:Matchmake(spec)
 
     local host, tryJoin
     function host()
-        if stopped or chess.game then return end
+        if stopped then return end
         if chess.hosted and chess.hosted.lobby then
             chess.hosted.matchmake = true
             return
@@ -494,7 +492,7 @@ function Chess:Matchmake(spec)
         if hostedClock then listed.clock = hostedClock end
         listed.onGame = finish
         listed.onFail = function(code, message, detail)
-            if stopped or chess.game then return end
+            if stopped then return end
             if recoverable(code) then return end
             stopped = true
             promise:err(code, message, detail)
@@ -506,7 +504,7 @@ function Chess:Matchmake(spec)
         chess.session:Leave()
         chess.hosted = nil
         chess.session:After(2, function()
-            if stopped or chess.game then return end
+            if stopped then return end
             if chess.hosted and chess.hosted.lobby then
                 chess.hosted.matchmake = true
                 return
@@ -528,18 +526,18 @@ function Chess:Matchmake(spec)
     end
 
     function tryJoin(lobby)
-        if stopped or chess.game or not lobby then return end
+        if stopped or not lobby then return end
         skipped[lobby:Id()] = true
         chess:Join(lobby, {
             password = spec.password,
             elo = spec.elo,
             onGame = finish,
             onFail = function()
-                if stopped or chess.game then return end
+                if stopped then return end
                 chess.joining = nil
                 chess.session:Leave()
                 chess.session:After(0.5, function()
-                    if stopped or chess.game then return end
+                    if stopped then return end
                     local nextLobby = best()
                     if nextLobby then tryJoin(nextLobby) else host() end
                 end)
@@ -551,7 +549,7 @@ function Chess:Matchmake(spec)
     -- moment so another player can take the seat, then join it if it is still open.
     local switching = false
     local function stillAlone()
-        if stopped or chess.game then return false end
+        if stopped then return false end
         local hosted = chess.hosted
         if not hosted or not hosted.matchmake or not hosted.lobby or hosted.started then return false end
         if (hosted.lobby:Count() or 0) > 1 then return false end

@@ -19,7 +19,7 @@ See README.md.
 
 if not LibStub then return end
 
-local MAJOR, MINOR = "LibChessMultiplayer-1.0", 12
+local MAJOR, MINOR = "LibChessMultiplayer-1.0", 14
 local Lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not Lib then return end
 
@@ -27,6 +27,8 @@ local PROTOCOL = 1
 local PREFIX = "ChessMP"
 local CHANNEL = "ChessMP"
 local CHALLENGE_TIMEOUT = 30
+local IDLE_TIMEOUT = 10
+local GAME_TIMEOUT = 30
 local ELO_K = 32
 
 local DEFAULT_LABEL = {
@@ -667,12 +669,47 @@ function Chess:OnCommand(name, fn)
     return true
 end
 
+function Chess:HasLiveGame()
+    if self.games then
+        for _, game in pairs(self.games) do
+            if game and not game.over then return true end
+        end
+    end
+    return self.game ~= nil and not self.game.over
+end
+
+function Chess:SyncTimeout()
+    local live = self:HasLiveGame()
+    if live == self._timeoutLive then return end
+    self._timeoutLive = live
+    local seconds = live and GAME_TIMEOUT or IDLE_TIMEOUT
+    if self.session.Timeout then
+        self.session:Timeout(seconds)
+    else
+        self.session.timeout = seconds
+    end
+end
+
+function Chess:Timeout(seconds)
+    if seconds == nil then
+        if self.session.Timeout then return self.session:Timeout() end
+        return self.session.timeout
+    end
+    if type(seconds) ~= "number" or seconds < 0 then return false end
+    if self.session.Timeout then return self.session:Timeout(seconds) end
+    self.session.timeout = seconds
+    return seconds
+end
+
 function Chess:Begin(game, extra)
+    self.games = self.games or {}
+    self.games[game.id] = game
     self.game = game
-    self.outgoing = nil
-    self.incoming = nil
-    self.pendingStart = nil
-    self.joining = nil
+    if self.outgoing and self.outgoing.id == game.id then self.outgoing = nil end
+    if self.incoming and self.incoming.id == game.id then self.incoming = nil end
+    if self.pendingStart and self.pendingStart.id == game.id then self.pendingStart = nil end
+    if self.joining and self.joining.gameId == game.id then self.joining = nil end
+    self:SyncTimeout()
     if self.onGame then self.onGame(game) end
     if extra then extra(game) end
 end
@@ -697,13 +734,14 @@ function Lib:New(opts)
         commands = {},
         identities = {},
         queries = {},
+        games = {},
         busy = false,
     }, Chess)
     for i = 1, #(opts.options or {}) do
         local name = opts.options[i]
         if type(name) == "string" and name ~= "" then chess:Option(name, {}) end
     end
-    chess.session = MP:New({ prefix = PREFIX })
+    chess.session = MP:New({ prefix = PREFIX, timeout = IDLE_TIMEOUT })
     chess.session:EnableChannel(CHANNEL)
     chess.session:OnMessage(function(player, payload)
         ns.dispatch(chess, player, payload)

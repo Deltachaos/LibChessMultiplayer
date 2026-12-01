@@ -60,7 +60,7 @@ local chess, err = LibStub("LibChessMultiplayer-1.0"):New({
 
 `New` works once per client. A second addon gets `false` and `"LibChessMultiplayer is already registered by DeltaChess."` `name` must be a non-empty string, or `New` errors. The library also errors when LibMultiplayer is not loaded.
 
-`chess.session` is the shared LibMultiplayer session. `chess.name` and `chess.version` are the values passed to `New`. `chess.game` is the current game, or `nil`.
+`chess.session` is the shared LibMultiplayer session. `chess.name` and `chess.version` are the values passed to `New`. `chess.games` maps each live game id to that game. `chess.game` is the one that started most recently, or `nil`. A game already in progress does not block another challenge, join, or match.
 
 ```lua
 chess:Id()
@@ -146,7 +146,7 @@ offer.clock.opponentInc
 
 `onGame` and the promise both receive the game when the opponent accepts. `onFail` and the promise both hear a refusal, a timeout, or a send failure. Only one challenge is outgoing. Starting another one cancels the previous one with `declined` and `"The challenge was cancelled."`
 
-`chess:OnChallenge(function(offer) end)` handles an incoming challenge. The offer is not created when the challenge uses an option this addon did not register, when the library protocols differ, or when this addon is busy or already in a game. With no handler, the challenge is declined.
+`chess:OnChallenge(function(offer) end)` handles an incoming challenge. The offer is not created when the challenge uses an option this addon did not register, when the library protocols differ, when this addon is busy, or when another challenge is still unanswered. A game already in progress does not decline the challenge. With no handler, the challenge is declined.
 
 ```lua
 offer.name            -- challenger's addon name
@@ -362,7 +362,7 @@ If nothing matches, `Matchmake` lists your lobby and keeps watching. The listed 
 | --- | --- |
 | `unsupported` | `Opponent does not support clocks.` or `This lobby requires clocks.` A custom option uses its label, such as `time handicaps`. A missing local option says `This addon does not support clocks.` |
 | `incompatible` | `Opponent's chess multiplayer is not compatible.` |
-| `busy` | `Opponent is already in a game.` Locally, `You are already in a game.` or `You are not accepting challenges.` |
+| `busy` | `Opponent is already in a game.` Locally, `You are not accepting challenges.` |
 | `declined` | `Opponent declined the challenge.` A rejected draw says `Opponent declined the draw.` A rejected pause says `Opponent declined the pause.` A rejected resume says `Opponent declined the resume.` Cancelling says `The challenge was cancelled.` An offer that is already gone says `The challenge is no longer available.` |
 | `paused` | `The game is paused.` |
 | `timeout` | `Opponent did not answer.` Also used when a send is not acknowledged in time. |
@@ -384,6 +384,8 @@ If nothing matches, `Matchmake` lists your lobby and keeps watching. The listed 
 
 Challenges time out after 30 seconds unless `timeout` says otherwise.
 
+Reliable sends time out after 10 seconds. While a game is in progress the limit is 30 seconds, so a move that is still waiting for confirmation fails after 30 seconds and the local ply is rolled back. `chess:Timeout()` returns the current limit. `chess:Timeout(seconds)` changes it immediately, including a confirmation that is already waiting and any send that has not been acknowledged. When the last game ends, the limit returns to 10 seconds.
+
 ## Low-level send
 
 `chess:Send(player, payload, onFail)` sets `payload.v` to the library protocol and sends it through LibMultiplayer. The promise resolves on acknowledgement and rejects on `offline`, `no-route`, `trial`, `serialize`, or `timeout`. `onFail(code, message)` is the failure function. Game commands, challenges, and queries are easier through the methods above. `Send` is for a payload this library does not already build.
@@ -403,12 +405,14 @@ local chess = LibStub("LibChessMultiplayer-1.0"):New({
 chess:OnChallenge(function(offer) end)
 chess:OnGame(function(game) end)
 chess:Deserialize(ChessDB.chess)
-if chess.game then
-    -- re-bind OnMove, OnOver, and the other game handlers
+if chess.games then
+    for _, game in pairs(chess.games) do
+        -- re-bind OnMove, OnOver, and the other game handlers
+    end
 end
 ```
 
-The snapshot is a plain table: the LibMultiplayer session, known identities, the current game, hosted and joined lobby extras, and unanswered challenges. Callbacks are not saved. Register `OnChallenge` and `OnGame` before `Deserialize` so a restored incoming challenge is shown and a game that starts after restore is bound. `Deserialize` does not call `OnGame` for the restored game; `chess.game` is that game, with `game.restored` set.
+The snapshot is a plain table: the LibMultiplayer session, known identities, the live games, hosted and joined lobby extras, and unanswered challenges. Callbacks are not saved. Register `OnChallenge` and `OnGame` before `Deserialize` so a restored incoming challenge is shown and a game that starts after restore is bound. `Deserialize` does not call `OnGame` for a restored game. Each one is in `chess.games`, with `game.restored` set, and `chess.game` is the one that was current.
 
 A pending move keeps `game.pendingMove` (`uci`, `ply`, `times`) and `game.moveAnswer` so the addon can finish applying it when the opponent answers.
 

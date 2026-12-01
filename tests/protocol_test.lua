@@ -1086,6 +1086,101 @@ Test.test("identities and a hosted lobby survive reload", function()
     assertTrue(host.session:GetLobby(id):IsMine())
 end)
 
+Test.test("a live game does not block another", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess" })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft" })
+    local carol = newClient({ id = "carol", unit = "Carol", name = "TavernChess" })
+    local bobGame, carolGame
+    bob.chess:OnChallenge(function(offer) offer:Accept() end)
+    bob.chess:OnGame(function(game) bobGame = game end)
+    carol.chess:OnChallenge(function(offer) offer:Accept() end)
+    carol.chess:OnGame(function(game) carolGame = game end)
+    local first, second
+    alice.chess:Challenge("Bob", { color = "white" }, { onGame = function(game) first = game end })
+    advance({ alice, bob, carol }, 1)
+    assertTrue(first ~= nil, "first game")
+    local refused
+    alice.chess:Challenge("Carol", { color = "black" }, {
+        onGame = function(game) second = game end,
+        onFail = function(_, message) refused = message end,
+    })
+    advance({ alice, bob, carol }, 1)
+    assertEq(refused, nil)
+    assertTrue(second ~= nil, "second game")
+    assertTrue(alice.chess.games[first.id] == first, "first game stayed live")
+    assertTrue(alice.chess.games[second.id] == second, "second game is live")
+    assertTrue(alice.chess.game == second, "latest game")
+
+    local bobUci, carolUci
+    bobGame:OnMove(function(move)
+        bobUci = move.uci
+        move:Accept()
+    end)
+    carolGame:OnMove(function(move)
+        carolUci = move.uci
+        move:Accept()
+    end)
+    assertTrue(first:Move("e2e4"))
+    advance({ alice, bob, carol }, 2)
+    assertEq(bobUci, "e2e4")
+    assertTrue(second:Move("e7e5"))
+    advance({ alice, bob, carol }, 2)
+    assertEq(carolUci, "e7e5")
+    assertEq(first.ply, 1)
+    assertEq(second.ply, 1)
+    assertEq(bobGame.ply, 1)
+    assertEq(carolGame.ply, 1)
+
+    local opened = false
+    alice.chess:OnChallenge(function(offer)
+        opened = true
+        offer:Decline()
+    end)
+    local code
+    bob.chess:Challenge("Alice", { color = "white" }, {
+        onFail = function(got) code = got end,
+    })
+    advance({ alice, bob, carol }, 1)
+    assertTrue(opened, "challenge while in a game")
+    assertEq(code, "declined")
+
+    first:Resign()
+    advance({ alice, bob, carol }, 1)
+    assertTrue(first.over, "first game did not end")
+    assertTrue(not second.over, "second game ended with the first")
+    assertTrue(alice.chess.game == second, "remaining game")
+    assertEq(alice.chess.games[first.id], nil)
+end)
+
+Test.test("move confirmation uses 30 seconds in a game and can be shortened", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess" })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft" })
+    assertEq(alice.chess:Timeout(), 10)
+    bob.chess:OnChallenge(function(offer) offer:Accept() end)
+    local gameA
+    alice.chess:Challenge("Bob", { color = "white" }, { onGame = function(game) gameA = game end })
+    advance({ alice, bob }, 1)
+    assertTrue(gameA ~= nil, "game did not start")
+    assertEq(alice.chess:Timeout(), 30)
+    assertEq(bob.chess:Timeout(), 30)
+    assertEq(alice.chess:Timeout(1), 1)
+    bob.chess.game:OnMove(function() end)
+    local code, message
+    gameA:Move("e2e4", function(ok, gotCode, gotMessage)
+        if ok then return end
+        code, message = gotCode, gotMessage
+    end)
+    advance({ alice, bob }, 0.5)
+    assertEq(code, nil)
+    advance({ alice, bob }, 1)
+    assertEq(code, "timeout")
+    assertEq(message, "Opponent did not answer.")
+    assertEq(gameA.ply, 0)
+    assertEq(gameA.moveAnswer, nil)
+    gameA:Resign()
+    assertEq(alice.chess:Timeout(), 10)
+end)
+
 Test.test("deserialize rejects a snapshot from another addon", function()
     local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess" })
     assertEq(alice.chess:Deserialize(nil), false)
