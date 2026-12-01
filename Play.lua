@@ -48,6 +48,7 @@ function Game:Finish(result, reason)
     end
     local movePending = self.moveAnswer
     self.moveAnswer = nil
+    self.pendingMove = nil
     if movePending and not movePending.state then
         movePending:err("move", "The move is no longer available.")
     end
@@ -116,6 +117,7 @@ function Game:Move(uci, times, onAck)
     local answer = ns.promise()
     self.moveAnswer = answer
     self.movePly = self.ply
+    self.pendingMove = { uci = uci, ply = self.ply, times = clock }
     local payload = { t = "move", id = self.id, ply = self.ply, uci = uci }
     if clock then
         payload.hostTime = clock.hostTime
@@ -125,6 +127,7 @@ function Game:Move(uci, times, onAck)
     sent:resolve(nil, function(code, message, detail)
         if self.moveAnswer ~= answer or answer.state then return end
         self.moveAnswer = nil
+        self.pendingMove = nil
         if self.ply == self.movePly then self.ply = self.ply - 1 end
         answer:err(code, message, detail)
     end)
@@ -570,6 +573,7 @@ local function onMove(chess, player, payload)
         local pending = game.moveAnswer
         if not pending or pending.state or payload.ply ~= game.movePly then return end
         game.moveAnswer = nil
+        game.pendingMove = nil
         if payload.answer == "reject" then
             if game.ply == game.movePly then game.ply = game.ply - 1 end
             pending:err("illegal", TEXT.illegal)

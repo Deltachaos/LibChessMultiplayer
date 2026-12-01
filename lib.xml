@@ -3,4 +3,5 @@
 	<Script file="Core.lua"/>
 	<Script file="Play.lua"/>
 	<Script file="Find.lua"/>
+	<Script file="Persist.lua"/>
 </Ui>

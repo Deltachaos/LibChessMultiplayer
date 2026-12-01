@@ -168,7 +168,14 @@ function Chess:ConsiderGuest(player)
         auto = true,
         onGame = hosted.onGame,
         onFail = function(code, message, detail)
-            if self.hosted == hosted then hosted.started = false end
+            if self.hosted == hosted then
+                hosted.started = false
+                self.session:After(2, function()
+                    if self.hosted ~= hosted then return end
+                    hosted.greeted[key] = nil
+                    self:ReviewGuests()
+                end)
+            end
             if hosted.onFail then hosted.onFail(code, message, detail) end
         end,
     })
@@ -444,7 +451,12 @@ function Chess:Matchmake(spec)
         if spec.onGame then spec.onGame(game) end
     end
 
-    local function host()
+    local function recoverable(code)
+        return code == "no-route" or code == "offline" or code == "timeout" or code == "send"
+    end
+
+    local host, tryJoin
+    function host()
         if stopped or chess.game then return end
         if chess.hosted and chess.hosted.lobby then
             chess.hosted.matchmake = true
@@ -456,16 +468,41 @@ function Chess:Matchmake(spec)
         listed.filter = nil
         if hostedClock then listed.clock = hostedClock end
         listed.onGame = finish
-        listed.onFail = spec.onFail
+        listed.onFail = function(code, message, detail)
+            if stopped or chess.game then return end
+            if recoverable(code) then return end
+            stopped = true
+            promise:err(code, message, detail)
+            if spec.onFail then spec.onFail(code, message, detail) end
+        end
         local lobby = chess:ListLobby(listed)
         if lobby and chess.hosted then chess.hosted.matchmake = true end
         if lobby then return end
-        stopped = true
-        promise:err("no-route", TEXT["no-route"])
-        if spec.onFail then spec.onFail("no-route", TEXT["no-route"]) end
+        chess.session:Leave()
+        chess.hosted = nil
+        chess.session:After(2, function()
+            if stopped or chess.game then return end
+            if chess.hosted and chess.hosted.lobby then
+                chess.hosted.matchmake = true
+                return
+            end
+            local winner = best()
+            if winner then
+                tryJoin(winner)
+                return
+            end
+            local again = chess:ListLobby(listed)
+            if again and chess.hosted then
+                chess.hosted.matchmake = true
+                return
+            end
+            stopped = true
+            promise:err("no-route", TEXT["no-route"])
+            if spec.onFail then spec.onFail("no-route", TEXT["no-route"]) end
+        end)
     end
 
-    local function tryJoin(lobby)
+    function tryJoin(lobby)
         if stopped or chess.game or not lobby then return end
         skipped[lobby:Id()] = true
         chess:Join(lobby, {
@@ -473,9 +510,13 @@ function Chess:Matchmake(spec)
             onGame = finish,
             onFail = function()
                 if stopped or chess.game then return end
+                chess.joining = nil
                 chess.session:Leave()
-                local nextLobby = best()
-                if nextLobby then tryJoin(nextLobby) else host() end
+                chess.session:After(0.5, function()
+                    if stopped or chess.game then return end
+                    local nextLobby = best()
+                    if nextLobby then tryJoin(nextLobby) else host() end
+                end)
             end,
         })
     end
@@ -520,5 +561,3 @@ end
 ns.on("id", onId)
 ns.on("seat", onSeat)
 ns.on("unwelcome", onUnwelcome)
-
-ns.sealed = true

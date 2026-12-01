@@ -9,12 +9,17 @@ Cross-addon chess challenges on top of LibMultiplayer.
     })
 
 One client registers one addon. Every addon shares the prefix and channel
-"ChessMP", so two different chess addons can play each other. See README.md.
+"ChessMP", so two different chess addons can play each other.
+
+    Saved = chess:Serialize()
+    chess:Deserialize(Saved)
+
+See README.md.
 ]]
 
 if not LibStub then return end
 
-local MAJOR, MINOR = "LibChessMultiplayer-1.0", 11
+local MAJOR, MINOR = "LibChessMultiplayer-1.0", 12
 local Lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not Lib then return end
 

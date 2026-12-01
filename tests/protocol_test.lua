@@ -56,9 +56,12 @@ end
 -- Libs/LibStub and the other libraries. Those are fetched next to this addon.
 local function resolveAddonFile(directory, line)
     local stripped = line:gsub("^Libs/", "")
+    local parent = directoryOf(directory)
     local candidates = {
         joinPath(directory, line),
         joinPath(directory, stripped),
+        joinPath(parent, stripped),
+        joinPath("..", stripped),
         line,
         stripped,
     }
@@ -872,4 +875,122 @@ Test.test("ranked is marked on a challenge, a lobby, and matchmaking", function(
     assertTrue(rankedGame ~= nil, "ranked matchmaking skipped the ranked lobby")
     assertEq(rankedGame.ranked, true)
     assertEq(rankedGame.player:DisplayName(), "Host")
+end)
+
+
+local function dropClient(client)
+    for i = #world.clients, 1, -1 do
+        if world.clients[i] == client then table.remove(world.clients, i) end
+    end
+end
+
+local function reloadChess(client, spec)
+    local snap = client.chess:Serialize()
+    dropClient(client)
+    local fresh = newClient(spec)
+    assertTrue(fresh.chess:Deserialize(snap), "deserialize failed")
+    return fresh
+end
+
+Test.test("serialize restores a live game and a later move still arrives", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess", options = { "clock" } })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" } })
+    local gameA, gameB
+    bob.chess:OnChallenge(function(offer) offer:Accept() end)
+    bob.chess:OnGame(function(game) gameB = game end)
+    alice.chess:Challenge("Bob", { color = "white", clock = CLOCK }, {
+        onGame = function(game) gameA = game end,
+    })
+    advance({ alice, bob }, 1)
+    assertTrue(gameA ~= nil and gameB ~= nil, "game did not start")
+    gameB:OnMove(function(move) move:Accept() end)
+    assertTrue(gameA:Move("e2e4", { hostTime = 9.5, opponentTime = 10 }))
+    advance({ alice, bob }, 1)
+    assertEq(gameA.ply, 1)
+    assertEq(gameB.ply, 1)
+
+    bob = reloadChess(bob, { id = "bob", unit = "Bob", name = "ChessCraft", options = { "clock" } })
+    local restored = bob.chess.game
+    assertTrue(restored ~= nil, "game was not restored")
+    assertEq(restored.restored, true)
+    assertEq(restored.id, gameA.id)
+    assertEq(restored.color, "black")
+    assertEq(restored.ply, 1)
+    assertEq(restored.clock.hostTime, 10)
+    local uci
+    restored:OnMove(function(move)
+        uci = move.uci
+        move:Accept()
+    end)
+    assertTrue(alice.chess.game:Move("d2d4", { hostTime = 9, opponentTime = 10 }))
+    advance({ alice, bob }, 1)
+    assertEq(uci, "d2d4")
+    assertEq(restored.ply, 2)
+    assertEq(alice.chess.game.ply, 2)
+end)
+
+Test.test("a send during the peer reload is retried after restore", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess" })
+    local bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft" })
+    local gameA, gameB
+    bob.chess:OnChallenge(function(offer) offer:Accept() end)
+    bob.chess:OnGame(function(game) gameB = game end)
+    alice.chess:Challenge("Bob", { color = "white" }, {
+        onGame = function(game) gameA = game end,
+    })
+    advance({ alice, bob }, 1)
+    local snap = bob.chess:Serialize()
+    dropClient(bob)
+    local pending = gameA:Move("e2e4")
+    advance({ alice }, 3)
+    assertEq(pending.state, nil)
+
+    bob = newClient({ id = "bob", unit = "Bob", name = "ChessCraft" })
+    assertTrue(bob.chess:Deserialize(snap))
+    local uci
+    bob.chess.game:OnMove(function(move)
+        uci = move.uci
+        move:Accept()
+    end)
+    advance({ alice, bob }, 4)
+    assertEq(uci, "e2e4")
+    assertEq(bob.chess.game.ply, 1)
+    local acked
+    pending:resolve(function() acked = true end)
+    assertEq(acked, true)
+end)
+
+Test.test("identities and a hosted lobby survive reload", function()
+    local host = newClient({ id = "host", unit = "Host", name = "DeltaChess", options = { "clock" } })
+    local guest = newClient({ id = "guest", unit = "Guest", name = "ChessCraft", options = { "clock" } })
+    advance({ host, guest }, 0.5)
+    host.chess:Elo(1520)
+    local queried
+    host.chess:Query("Guest", function(player) queried = player end)
+    advance({ host, guest }, 1)
+    assertEq(queried:ChessId().name, "ChessCraft")
+    local lobby = host.chess:ListLobby({ clock = CLOCK, color = "white" })
+    assertTrue(lobby ~= nil, "lobby was not listed")
+    advance({ host, guest }, 1)
+    local id = lobby:Id()
+
+    host = reloadChess(host, { id = "host", unit = "Host", name = "DeltaChess", options = { "clock" } })
+    assertEq(host.chess:Elo(), 1520)
+    local known = host.chess:Identity(host.session:Player("Guest"))
+    assertTrue(known ~= nil, "identity was not restored")
+    assertEq(known.name, "ChessCraft")
+    assertTrue(host.chess.hosted ~= nil, "hosted lobby extras were not restored")
+    assertEq(host.chess.hosted.lobby:Id(), id)
+    assertEq(host.session:GetLobby(id):Title(), "10+0")
+    assertTrue(host.session:GetLobby(id):IsMine())
+end)
+
+Test.test("deserialize rejects a snapshot from another addon", function()
+    local alice = newClient({ id = "alice", unit = "Alice", name = "DeltaChess" })
+    assertEq(alice.chess:Deserialize(nil), false)
+    assertEq(alice.chess:Deserialize({ v = 1, name = "OtherChess" }), false)
+    local snap = alice.chess:Serialize()
+    assertEq(snap.v, 1)
+    assertEq(snap.name, "DeltaChess")
+    assertTrue(alice.chess:Deserialize(snap))
 end)

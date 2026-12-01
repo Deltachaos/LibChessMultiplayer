@@ -381,6 +381,30 @@ Challenges time out after 30 seconds unless `timeout` says otherwise.
 
 `chess:Send(player, payload, onFail)` sets `payload.v` to the library protocol and sends it through LibMultiplayer. The promise resolves on acknowledgement and rejects on `offline`, `no-route`, `trial`, `serialize`, or `timeout`. `onFail(code, message)` is the failure function. Game commands, challenges, and queries are easier through the methods above. `Send` is for a payload this library does not already build.
 
+## Reload
+
+`/reload` wipes addon memory. Save a snapshot into SavedVariables and restore it after `New`:
+
+```lua
+ChessDB.chess = chess:Serialize()
+
+local chess = LibStub("LibChessMultiplayer-1.0"):New({
+    name = "DeltaChess",
+    version = "1.0.0",
+    options = { "clock", "draw" },
+})
+chess:OnChallenge(function(offer) end)
+chess:OnGame(function(game) end)
+chess:Deserialize(ChessDB.chess)
+if chess.game then
+    -- re-bind OnMove, OnOver, and the other game handlers
+end
+```
+
+The snapshot is a plain table: the LibMultiplayer session, known identities, the current game, hosted and joined lobby extras, and unanswered challenges. Callbacks are not saved. Register `OnChallenge` and `OnGame` before `Deserialize` so a restored incoming challenge is shown and a game that starts after restore is bound. `Deserialize` does not call `OnGame` for the restored game; `chess.game` is that game, with `game.restored` set.
+
+A pending move keeps `game.pendingMove` (`uci`, `ply`, `times`) and `game.moveAnswer` so the addon can finish applying it when the opponent answers.
+
 ## Tests
 
 ```
