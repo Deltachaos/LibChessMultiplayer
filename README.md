@@ -55,10 +55,13 @@ local chess, err = LibStub("LibChessMultiplayer-1.0"):New({
     name = "DeltaChess",   -- required
     version = "1.0.0",     -- defaults to "0"
     options = { "clock", "draw" },
+    debug = false,         -- print LibMultiplayer session traffic
 })
 ```
 
 `New` works once per client. A second addon gets `false` and `"LibChessMultiplayer is already registered by DeltaChess."` `name` must be a non-empty string, or `New` errors. The library also errors when LibMultiplayer is not loaded.
+
+`debug` is passed to the LibMultiplayer session. `chess:Debug(true)` or `chess:Debug(false)` changes it after `New`.
 
 `chess.session` is the shared LibMultiplayer session. `chess.name` and `chess.version` are the values passed to `New`. `chess.games` maps each live game id to that game. `chess.game` is the one that started most recently, or `nil`. A game already in progress does not block another challenge, join, or match.
 
@@ -280,7 +283,7 @@ pending:resolve(function(list)
 end, function(code, message) end)
 ```
 
-`onPlayer` runs for each pong. `Option` and `ChessId` are `nil` until `Query`. `onDone` receives the list. On a trial account it receives `{}` and `"trial"`, and the promise rejects with `trial`. The promise resolves with the same list.
+`onPlayer` runs for each pong and for a cached player who is still online. `Option` and `ChessId` are `nil` until `Query`. `onDone` receives the list after `wait`. LibMultiplayer keeps asking other people in the background, one every 1.5 seconds, and does not ping someone who answered within 48 hours or someone who was asked within the last hour. On a trial account `onDone` receives `{}` and `"trial"`, and the promise rejects with `trial`. The promise resolves with the same list.
 
 ## Lobbies
 

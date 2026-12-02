@@ -6,6 +6,7 @@ Cross-addon chess challenges on top of LibMultiplayer.
         name = "DeltaChess",
         version = "1.0.0",
         options = { "clock", "draw" },
+        debug = false,            -- print LibMultiplayer session traffic
     })
 
 One client registers one addon. Every addon shares the prefix and channel
@@ -19,7 +20,7 @@ See README.md.
 
 if not LibStub then return end
 
-local MAJOR, MINOR = "LibChessMultiplayer-1.0", 14
+local MAJOR, MINOR = "LibChessMultiplayer-1.0", 15
 local Lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not Lib then return end
 
@@ -690,6 +691,15 @@ function Chess:SyncTimeout()
     end
 end
 
+function Chess:Debug(enabled)
+    local session = self.session
+    if not session then return false end
+    if session.Debug then return session:Debug(enabled) end
+    if enabled == nil then return session.debug and true or false end
+    session.debug = enabled and true or false
+    return session.debug
+end
+
 function Chess:Timeout(seconds)
     if seconds == nil then
         if self.session.Timeout then return self.session:Timeout() end
@@ -741,7 +751,11 @@ function Lib:New(opts)
         local name = opts.options[i]
         if type(name) == "string" and name ~= "" then chess:Option(name, {}) end
     end
-    chess.session = MP:New({ prefix = PREFIX, timeout = IDLE_TIMEOUT })
+    chess.session = MP:New({
+        prefix = PREFIX,
+        timeout = IDLE_TIMEOUT,
+        debug = opts.debug and true or false,
+    })
     chess.session:EnableChannel(CHANNEL)
     chess.session:OnMessage(function(player, payload)
         ns.dispatch(chess, player, payload)
