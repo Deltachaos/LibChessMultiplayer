@@ -283,7 +283,7 @@ pending:resolve(function(list)
 end, function(code, message) end)
 ```
 
-`onPlayer` runs for each pong and for a cached player who is still online. `Option` and `ChessId` are `nil` until `Query`. `onDone` receives the list after `wait`. LibMultiplayer keeps asking other people in the background, one every 1.5 seconds, and does not ping someone who answered within 48 hours or someone who was asked within the last hour. On a trial account `onDone` receives `{}` and `"trial"`, and the promise rejects with `trial`. The promise resolves with the same list.
+Pings and pongs use `SendGameData` and `SendAddonMessage` only, with no chat or Battle.net whisper fallback. `onPlayer` runs for each pong and for a cached player who is still online. `Option` and `ChessId` are `nil` until `Query`. `onDone` receives the list after `wait`. LibMultiplayer keeps asking other people in the background, one every 1.5 seconds, and does not ping someone who answered within 48 hours or someone who was asked within the last hour. On a trial account `onDone` receives `{}` and `"trial"`, and the promise rejects with `trial`. The promise resolves with the same list.
 
 ## Lobbies
 
